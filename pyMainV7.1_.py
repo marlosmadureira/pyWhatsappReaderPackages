@@ -653,7 +653,7 @@ def parse_dynamic_sentence_books(content):
     else:
         # Padrão legado: números agrupados em bloco após "X Total"
         symmetric_section = re.search(
-            r"Symmetric\s+contacts\s*(\d+)\s*Total\s*([\d\s]+?)(?=[A-Za-z]|$)",
+            r"(?<![Aa])Symmetric\s+contacts\s*(\d+)\s*Total\s*([\d\s]+?)(?=[A-Za-z]|$)",
             sentence,
             re.IGNORECASE
         )

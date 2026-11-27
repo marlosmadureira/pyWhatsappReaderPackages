@@ -1634,16 +1634,19 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                                     } else {
 
                                         //Implementado para inserir participantes de acordo com o PRTT
-                                        $sqlGoupId = "SELECT json_participantes FROM leitores.tb_whatszap_grupoinfo tbo WHERE tbo.id_msg = :id";
-                                        $query = selectUmaLinha($db->con, $sqlGoupId, [':id' => $prttGroupId]);
+                                        $sqlGoupId = "SELECT grupoinfo_id, json_participantes FROM leitores.tb_whatszap_grupoinfo tbo WHERE tbo.id_msg = :id AND tbo.telefone = :telefone AND tbo.linh_id = :linh_id ORDER BY grupoinfo_id DESC LIMIT 1";
+                                        $query = selectUmaLinha($db->con, $sqlGoupId, [':id' => $prttGroupId, ':telefone' => $AccountIdentifier, ':linh_id' => $linh_id]);
+//                                        if ($printLogJson) {
+//                                            $jsonRetorno['GroupParticipantes'] = json_encode($query) . ' // ' . $prttGroupId . ' - ' . $AccountIdentifier . ' - ' . $linh_id;
+//                                        }
                                         if ($query) {
                                             $atuais = isset($query['json_participantes']) ? trim($query['json_participantes']) : '';// Pega os participantes atuais
                                             $atuaisArray = array_filter(array_map('trim', explode(',', $atuais)));// Converte para array, removendo espaços e vazios
                                             $novosArray = array_filter(array_map('trim', explode(',', $prttRecipients)));// Converte os novos participantes
                                             $mergeArray = array_unique(array_merge($atuaisArray, $novosArray));// Faz o merge e remove duplicados
                                             $final = implode(', ', $mergeArray);// Transforma de volta em string
-                                            $sqlParticipantsGroups = "UPDATE leitores.tb_whatszap_grupoinfo SET json_participantes = :json WHERE id_msg = :id";
-                                            $update = executarUpdate($db->con, $sqlParticipantsGroups, [':json' => $final, ':id' => $prttGroupId]);
+                                            $sqlParticipantsGroups = "UPDATE leitores.tb_whatszap_grupoinfo SET json_participantes = :json WHERE grupoinfo_id = :gid";
+                                            $update = executarUpdate($db->con, $sqlParticipantsGroups, [':json' => $final, ':gid' => $query['grupoinfo_id']]);
                                             if ($update > 0 && !empty($printLogJson)) {
                                                 $jsonRetorno['Metrics']['insert_ok']++;
                                                 if ($printLogJson) {

@@ -187,7 +187,7 @@ def process(source):
         if parsed_json_parameters is not None:
             AccountIdentifier = somentenumero(parsed_json_parameters['AccountIdentifier'])
             parsed_json_parameters['AccountIdentifier'] = AccountIdentifier
-            # print("bsHTML -------> ", bsHtml)
+            print("bsHTML -------> ", bsHtml)
             fileProcess.update(parsed_json_parameters)
             fileProcess['FileName'] = normalizar_nome_lidos(fileName)
             fileProcess['Unidade'] = Unidade
@@ -886,7 +886,8 @@ def parse_dynamic_sentence_device(content):
     # --- Lista de campos para lookahead ---
     fields = [
         "Device Id", "App Version", "OS Version", "OS Build Number",
-        "Device Manufacturer", "Device Model",
+        "Device Manufacturer", "Device Model", "Device Type",
+        "Service start",
         "Connection Information Definition", "Connection Info", "Web Info Definition",
         "Small Medium Business", "Groups Info",
         "Identifiers Definition", "Identifiers:", "Contacts Definition",
@@ -1243,7 +1244,8 @@ def parse_dynamic_sentence_web(content):
 
 def parse_dynamic_sentence_small(content):
     ignored_patterns = [
-        r"Small Medium Business Definition.*?(?=Small Medium Business|Small Medium Business\s|Device Info Definition|$)",
+        r"Small Medium Business Definition.*?(?=Small Medium Business Name\b|Device Info Definition|$)",
+        r"Connection Information Definition.*?(?=Connection Information\s+Connection|Device Info Definition|Contacts Definition|$)",
     ]
 
     sentence = re.sub(r'\\', '', content).strip()
@@ -1293,7 +1295,8 @@ def parse_dynamic_sentence_small(content):
 
     _definition_noise = re.compile(
         r"after the colon|last seen|port number|account holder|date and timestamp|source port"
-        r"|book change|symmetric contacts|backup setting|last client sync|last subscription",
+        r"|book change|symmetric contacts|backup setting|last client sync|last subscription"
+        r"|connected from|no responsive records|ip address",
         re.IGNORECASE
     )
 

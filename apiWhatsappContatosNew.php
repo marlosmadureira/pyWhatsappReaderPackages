@@ -230,7 +230,7 @@ function InsertBanco($db, $type, $jsonData, $requestId){
             $addError('UNIDADE_NOT_FOUND', 'Unidade inválida ou não encontrada', array(
                 'Unidade' => $Unidade,
                 'FileName' => $FileName,
-    //                'request_id' => $requestId,
+                //                'request_id' => $requestId,
             ));
             return json_encode($jsonRetorno);
         }
@@ -250,7 +250,7 @@ function InsertBanco($db, $type, $jsonData, $requestId){
             return null;
         }
 
-    //        IMPLEMENTANDO A LOGICA PARA VARIAS LINH_ID
+        //        IMPLEMENTANDO A LOGICA PARA VARIAS LINH_ID
         if(!empty($AccountIdentifier) && $AccountIdentifier != '' && $AccountIdentifier != ' ' && !empty($Unidade) && $Unidade > 0){
             $query = null;
 
@@ -1193,7 +1193,7 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                     $addWarning('DUPLICATE_FILE', 'Arquivo já processado para todas as linhas elegíveis', [
                         'FileName' => $FileName
                     ]);
-                //
+                    //
                     $jsonRetorno['Repetido'] = "Arquivo Existente " . $FileName;
                     $FileLog = fopen("ArquivoLogZipNaoProcessados.txt", "a");
                     $escreve = fwrite($FileLog, $FileName . ' ' . date('d/m/Y H:i:s') . ' ' . $jsonRetorno['UnidName'] . " Arquivo Existente \n\n");
@@ -1515,6 +1515,9 @@ function InsertBanco($db, $type, $jsonData, $requestId){
 
                             //PRTT DE MENSSAGENS
                             if (isset($json->Prtt->msgLogs)) {
+                                // [ grupoinfo_id => ['recipients' => [tel => true], 'last_ts' => 'timestamp'] ]
+                                $grupoRecipientsMap = [];
+
                                 foreach ($json->Prtt->msgLogs as $registro) {
                                     if (isset($registro->Timestamp)) {
                                         $prttTimestamp = trim(pg_escape_string(str_replace("UTC", "", $registro->Timestamp)));
@@ -1640,23 +1643,38 @@ function InsertBanco($db, $type, $jsonData, $requestId){
 //                                            $jsonRetorno['GroupParticipantes'] = json_encode($query) . ' // ' . $prttGroupId . ' - ' . $AccountIdentifier . ' - ' . $linh_id;
 //                                        }
                                         if ($query) {
-                                            $atuais = isset($query['json_participantes']) ? trim($query['json_participantes']) : '';// Pega os participantes atuais
-                                            $atuaisArray = array_filter(array_map('trim', explode(',', $atuais)));// Converte para array, removendo espaços e vazios
                                             $novosArray = array_filter(array_map('trim', explode(',', $prttRecipients)));// Converte os novos participantes
-                                            $mergeArray = array_unique(array_merge($atuaisArray, $novosArray));// Faz o merge e remove duplicados
-                                            $final = implode(', ', $mergeArray);// Transforma de volta em string
-                                            $sqlParticipantsGroups = "UPDATE leitores.tb_whatszap_grupoinfo SET json_participantes = :json WHERE grupoinfo_id = :gid";
-                                            $update = executarUpdate($db->con, $sqlParticipantsGroups, [':json' => $final, ':gid' => $query['grupoinfo_id']]);
-                                            if ($update > 0 && !empty($printLogJson)) {
-                                                $jsonRetorno['Metrics']['insert_ok']++;
-                                                if ($printLogJson) {
-                                                    $jsonRetorno['GroupParticipantes'] = 'OK';
+
+                                            // [BLOCO 1 - DESATIVADO] Substituído por insert direto em tb_whatszap_grupoinfo_participante
+                                            // $atuais = isset($query['json_participantes']) ? trim($query['json_participantes']) : '';
+                                            // $atuaisArray = array_filter(array_map('trim', explode(',', $atuais)));
+                                            // $mergeArray = array_unique(array_merge($atuaisArray, $novosArray));
+                                            // $final = implode(', ', $mergeArray);
+                                            // $sqlParticipantsGroups = "UPDATE leitores.tb_whatszap_grupoinfo SET json_participantes = :json WHERE grupoinfo_id = :gid";
+                                            // $update = executarUpdate($db->con, $sqlParticipantsGroups, [':json' => $final, ':gid' => $query['grupoinfo_id']]);
+                                            // if ($update > 0 && !empty($printLogJson)) {
+                                            //     $jsonRetorno['Metrics']['insert_ok']++;
+                                            //     if ($printLogJson) { $jsonRetorno['GroupParticipantes'] = 'OK'; }
+                                            // } else {
+                                            //     $jsonRetorno['Metrics']['insert_fail']++;
+                                            //     $addError('DB_INSERT_FAIL', 'Falha json_participantes', ['sql' => $sqlInsert]);
+                                            // }
+
+                                            // Acumula recipients por grupoinfo_id para detectar entradas/saídas após o loop
+                                            $gid = (int)$query['grupoinfo_id'];
+                                            if (!isset($grupoRecipientsMap[$gid])) {
+                                                $grupoRecipientsMap[$gid] = ['recipients' => [], 'last_ts' => null];
+                                            }
+                                            foreach ($novosArray as $tel) {
+                                                if ($tel !== '') {
+                                                    $grupoRecipientsMap[$gid]['recipients'][$tel] = true;
                                                 }
-                                            } else {
-                                                $jsonRetorno['Metrics']['insert_fail']++;
-                                                $addError('DB_INSERT_FAIL', 'Falha json_participantes', [
-                                                    'sql' => $sqlInsert
-                                                ]);
+                                            }
+                                            if (!empty($prttTimestamp) && (
+                                                    $grupoRecipientsMap[$gid]['last_ts'] === null ||
+                                                    $prttTimestamp > $grupoRecipientsMap[$gid]['last_ts']
+                                                )) {
+                                                $grupoRecipientsMap[$gid]['last_ts'] = $prttTimestamp;
                                             }
                                         }
 
@@ -1718,6 +1736,36 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                                                 gravalog($FileName, $sqlInsert);
                                                 gravalog($FileName, $existente . ' - ' . $sqlexistente);
                                             }
+                                        }
+                                    }
+                                }
+
+                                // Persiste apenas entradas de participantes detectadas neste PRTT
+                                // Saídas não são detectadas via PRTT (ausência no log != saiu do grupo)
+                                foreach ($grupoRecipientsMap as $gid => $dados) {
+                                    $currentSet = array_keys($dados['recipients']);
+                                    $lastTs     = $dados['last_ts'];
+
+                                    // Busca números já registrados para este grupo (qualquer entrada)
+                                    $stmtExist = $db->con->prepare(
+                                        "SELECT part_telefone FROM leitores.tb_whatszap_grupoinfo_participante
+                                         WHERE grupoinfo_id = :gid"
+                                    );
+                                    $stmtExist->execute([':gid' => $gid]);
+                                    $existRows = $stmtExist->fetchAll(PDO::FETCH_ASSOC);
+                                    $existSet  = array_column($existRows, 'part_telefone');
+
+                                    // ENTRADAS: números que ainda não existem na tabela para este grupo
+                                    $entradas = array_diff($currentSet, $existSet);
+                                    foreach ($entradas as $tel) {
+                                        if ($executaSql) {
+                                            executarUpdate($db->con,
+                                                "INSERT INTO leitores.tb_whatszap_grupoinfo_participante
+                                                     (grupoinfo_id, part_telefone, ar_id_entrada, part_dt_entrada, dtcadastro)
+                                                 VALUES (:gid, :tel, :arid, :dt, NOW())
+                                                 ON CONFLICT (grupoinfo_id, part_telefone, part_dt_entrada) DO NOTHING",
+                                                [':gid' => $gid, ':tel' => $tel, ':arid' => $ar_id, ':dt' => $lastTs]
+                                            );
                                         }
                                     }
                                 }
@@ -1839,44 +1887,44 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                                 'ar_dtgerado' => $DateRange, 'telefone' => $AccountIdentifier, 'linh_id' => $linh_id,
                             ]);
                         } else {
-                        $fnBase = pg_escape_string(pathinfo($FileNameFinal, PATHINFO_FILENAME));
-                        $fnExt  = pg_escape_string(pathinfo($FileNameFinal, PATHINFO_EXTENSION));
-                        $sqlPlaceholder = "SELECT ar_id FROM leitores.tb_whatszap_arquivo WHERE ar_tipo IS NULL AND ar_status = 0 AND ar_dtgerado IS NULL AND telefone IS NULL AND linh_id IS NULL AND ar_arquivo LIKE '{$fnBase}%." . ($fnExt ?: '') . "' ORDER BY ar_dtcadastro DESC LIMIT 1";
-                        $phRow = selectpadraoumalinha($db, $sqlPlaceholder);
+                            $fnBase = pg_escape_string(pathinfo($FileNameFinal, PATHINFO_FILENAME));
+                            $fnExt  = pg_escape_string(pathinfo($FileNameFinal, PATHINFO_EXTENSION));
+                            $sqlPlaceholder = "SELECT ar_id FROM leitores.tb_whatszap_arquivo WHERE ar_tipo IS NULL AND ar_status = 0 AND ar_dtgerado IS NULL AND telefone IS NULL AND linh_id IS NULL AND ar_arquivo LIKE '{$fnBase}%." . ($fnExt ?: '') . "' ORDER BY ar_dtcadastro DESC LIMIT 1";
+                            $phRow = selectpadraoumalinha($db, $sqlPlaceholder);
 
-                        if (!empty($phRow['ar_id'])) {
-                            $sqlUpdatePh = "UPDATE leitores.tb_whatszap_arquivo SET telefone = '$AccountIdentifier', ar_dtgerado = '$DateRange', ar_arquivo = '$FileNameFinal', ar_tipo = 2, ar_status = 1, linh_id = $linh_id, ar_dtcadastro = NOW() WHERE ar_id = " . (int)$phRow['ar_id'];
-                            if ($executaSql) {
-                                alterarRegistro($db, $sqlUpdatePh);
-                                $queryArId = ['ar_id' => (int)$phRow['ar_id']];
-                                $jsonRetorno['Metrics']['insert_ok']++;
-                                if ($printLogJson) { $jsonRetorno['1G'] = 'OK FILE BANCO (update) ' . $phRow['ar_id']; }
-                            }
-                        } else {
-                            $sqlInsert = "INSERT INTO leitores.tb_whatszap_arquivo (linh_id, telefone, ar_dtgerado, ar_dtcadastro, ar_arquivo, ar_tipo, ar_status) VALUES (".$linh_id.", '".$AccountIdentifier."', '".$DateRange."', NOW(), '".$FileNameFinal."', 2, 1) RETURNING ar_id;";
-
-                            if ($executaSql){
-                                $queryArId = inserirRegistroReturning($db,$sqlInsert);
-
-                                if($queryArId){
+                            if (!empty($phRow['ar_id'])) {
+                                $sqlUpdatePh = "UPDATE leitores.tb_whatszap_arquivo SET telefone = '$AccountIdentifier', ar_dtgerado = '$DateRange', ar_arquivo = '$FileNameFinal', ar_tipo = 2, ar_status = 1, linh_id = $linh_id, ar_dtcadastro = NOW() WHERE ar_id = " . (int)$phRow['ar_id'];
+                                if ($executaSql) {
+                                    alterarRegistro($db, $sqlUpdatePh);
+                                    $queryArId = ['ar_id' => (int)$phRow['ar_id']];
                                     $jsonRetorno['Metrics']['insert_ok']++;
-                                    if($printLogJson){
-                                        $jsonRetorno['1G'] = 'OK FILE BANCO ' . $queryArId['ar_id'];
-                                    }
-                                } else {
-                                    $jsonRetorno['Metrics']['insert_fail']++;
-                                    $addError('DB_INSERT_FAIL', 'Falha arquivo GDADOS', [
-                                        'sql' => $sqlInsert
-                                    ]);
+                                    if ($printLogJson) { $jsonRetorno['1G'] = 'OK FILE BANCO (update) ' . $phRow['ar_id']; }
                                 }
-                            }
+                            } else {
+                                $sqlInsert = "INSERT INTO leitores.tb_whatszap_arquivo (linh_id, telefone, ar_dtgerado, ar_dtcadastro, ar_arquivo, ar_tipo, ar_status) VALUES (".$linh_id.", '".$AccountIdentifier."', '".$DateRange."', NOW(), '".$FileNameFinal."', 2, 1) RETURNING ar_id;";
 
-                            if($logGrava){
-                                gravalog($FileName, "1G");
-                                gravalog($FileName, $sqlInsert);
-                                gravalog($FileName, $existente . ' - ' . $sqlexistente);
-                            }
-                        } // fim else INSERT GDADOS
+                                if ($executaSql){
+                                    $queryArId = inserirRegistroReturning($db,$sqlInsert);
+
+                                    if($queryArId){
+                                        $jsonRetorno['Metrics']['insert_ok']++;
+                                        if($printLogJson){
+                                            $jsonRetorno['1G'] = 'OK FILE BANCO ' . $queryArId['ar_id'];
+                                        }
+                                    } else {
+                                        $jsonRetorno['Metrics']['insert_fail']++;
+                                        $addError('DB_INSERT_FAIL', 'Falha arquivo GDADOS', [
+                                            'sql' => $sqlInsert
+                                        ]);
+                                    }
+                                }
+
+                                if($logGrava){
+                                    gravalog($FileName, "1G");
+                                    gravalog($FileName, $sqlInsert);
+                                    gravalog($FileName, $existente . ' - ' . $sqlexistente);
+                                }
+                            } // fim else INSERT GDADOS
                         } // fim else guard GDADOS
 
                         if(!empty($queryArId['ar_id']) && $queryArId['ar_id'] > 0){
@@ -2043,7 +2091,7 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                 'Unidade'  => isset($Unidade) ? $Unidade : null,
                 'AccountIdentifier' => isset($AccountIdentifier) ? $AccountIdentifier : null,
                 'type' => $type,
-    //                'request_id' => $requestId,
+                //                'request_id' => $requestId,
             ));
         }
         return json_encode($jsonRetorno);

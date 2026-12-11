@@ -37,8 +37,8 @@ DIRLOG = os.getenv("DIRLOG")
 
 ACCESSTOKEN = os.getenv("ACCESSTOKEN")
 
-DebugMode = True
-Executar = False   # não envia para banco/PHP
+DebugMode = False
+Executar = True   # não envia para banco/PHP
 FileJsonLog = True
 TypeProcess = 2 # 1 - Python 2 - PHP
 
@@ -1897,7 +1897,7 @@ if __name__ == '__main__':
     conn.close()
 
     dttmpstatus = ""
-    print(f"\nMicroServiço = Escuta Pasta Whatsapp ZipUploads V7.1_ 18/11/2026 - Banco: {DB_HOST}\n")
+    print(f"\nMicroServiço = Escuta Pasta Whatsapp ZipUploads V7.1_ 11/12/2026 - Banco: {DB_HOST}\n")
 
     conn_dedup = psycopg2.connect(host=DB_HOST, database=DB_NAME, user=DB_USER, password=DB_PASS)
     cur_dedup = conn_dedup.cursor()

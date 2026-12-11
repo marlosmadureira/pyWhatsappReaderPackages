@@ -19,6 +19,7 @@ from pyPostgresql import find_unidade_postgres, listaProcessamento, saveResponse
 from pySendElement import sendMessageElement, getroomIdElement
 from pyGravandoDados import sendDataPostgres
 from pyGetSendApi import sendDataJsonServer
+from py_html_slicer import slice_sections
 
 # Configs
 load_dotenv()
@@ -36,8 +37,8 @@ DIRLOG = os.getenv("DIRLOG")
 
 ACCESSTOKEN = os.getenv("ACCESSTOKEN")
 
-DebugMode = False
-Executar = True
+DebugMode = True
+Executar = False   # não envia para banco/PHP
 FileJsonLog = True
 TypeProcess = 2 # 1 - Python 2 - PHP
 
@@ -223,15 +224,17 @@ def process(source):
             else:
                 print_color(f'QUEBRA DA CONTA {AccountIdentifier} {dataType}', 92)
                 if flagPrtt:
-                    parsed_json_messages = parse_dynamic_sentence_messages(bsHtml)
+                    _sections = slice_sections(bsHtml)
+
+                    parsed_json_messages = parse_dynamic_sentence_messages(_sections.get('messageLog'))
                     if parsed_json_messages is not None:
                         fileDados['msgLogs'] = parsed_json_messages
 
-                    parsed_json_login_ips = parse_prospective_login_ips(bsHtml)
+                    parsed_json_login_ips = parse_prospective_login_ips(_sections.get('prospectiveLoginIPs'))
                     if parsed_json_login_ips is not None:
                         fileDados['prospectiveloginips'] = parsed_json_login_ips
 
-                    parsed_json_calls = parse_dynamic_sentence_calls(bsHtml)
+                    parsed_json_calls = parse_dynamic_sentence_calls(_sections.get('callLogs'))
                     if parsed_json_calls is not None:
                         fileDados['callLogs'] = parsed_json_calls
 
@@ -255,41 +258,41 @@ def process(source):
                         fileProcess['Prtt']['msgLogs'] = remove_duplicates_msg_logs(fileProcess['Prtt']['msgLogs'])
 
                 if flagDados:
-                    parsed_json_emails = parse_dynamic_sentence_emails(bsHtml)
+                    _sections = slice_sections(bsHtml)
+
+                    parsed_json_emails = parse_dynamic_sentence_emails(_sections.get('emails'))
                     if parsed_json_emails is not None:
                         fileDados['emailAddresses'] = parsed_json_emails
 
-                    parsed_json_books = parse_dynamic_sentence_books(bsHtml)
+                    parsed_json_books = parse_dynamic_sentence_books(_sections.get('addressBook'))
                     if parsed_json_books is not None:
                         fileDados['addressBookInfo'] = parsed_json_books
 
-                    parsed_json_ip_addresses = parse_dynamic_sentence_ip_addresses(bsHtml)
+                    parsed_json_ip_addresses = parse_dynamic_sentence_ip_addresses(_sections.get('ipAddresses'))
                     if parsed_json_ip_addresses is not None:
                         fileDados['ipAddresses'] = parsed_json_ip_addresses
 
-                    parsed_json_connection = parse_dynamic_sentence_connection(bsHtml)
+                    parsed_json_connection = parse_dynamic_sentence_connection(_sections.get('connectionInfo'))
                     if parsed_json_connection is not None:
                         fileDados['connectionInfo'] = parsed_json_connection
 
-                    parsed_json_device = parse_dynamic_sentence_device(bsHtml)
+                    parsed_json_device = parse_dynamic_sentence_device(_sections.get('deviceInfo'))
                     if parsed_json_device is not None:
                         fileDados['deviceinfo'] = parsed_json_device
 
-                    parsed_json_group = parse_dynamic_sentence_groupNew(bsHtml)
-
-                    #parsed_json_group = parse_dynamic_sentence_group(bsHtml)
+                    parsed_json_group = parse_dynamic_sentence_groupNew(_sections.get('groupsInfo'))
                     if parsed_json_group is not None:
                         fileDados['groupsInfo'] = parsed_json_group
 
-                    parsed_json_web = parse_dynamic_sentence_web(bsHtml)
+                    parsed_json_web = parse_dynamic_sentence_web(_sections.get('webInfo'))
                     if parsed_json_web is not None:
                         fileDados['webInfo'] = parsed_json_web
 
-                    parsed_json_small = parse_dynamic_sentence_small(bsHtml)
+                    parsed_json_small = parse_dynamic_sentence_small(_sections.get('smallBusiness'))
                     if parsed_json_small is not None:
                         fileDados['smallmediumbusinessinfo'] = parsed_json_small
 
-                    parsed_json_identifiers = parse_dynamic_sentence_identifiers(bsHtml)
+                    parsed_json_identifiers = parse_dynamic_sentence_identifiers(_sections.get('identifiers'))
                     if parsed_json_identifiers is not None:
                         fileDados['identifiersInfo'] = parsed_json_identifiers
 
@@ -545,11 +548,12 @@ def parse_dynamic_sentence_books(content):
     """
     import re
 
-    # PASSO 1: LIMPEZA
+    if not content:
+        return None
+
+    # PASSO 1: LIMPEZA (Page markers já removidos pelo fatiador)
     sentence = content
     sentence = re.sub(r'\\', '', sentence)
-    sentence = re.sub(r'WhatsApp\s+Business\s+Record\s+Page\s*\d+', '', sentence, flags=re.IGNORECASE)
-    sentence = re.sub(r'WhatsApp\s+Business\s+Record', '', sentence, flags=re.IGNORECASE)
     sentence = re.sub(r'Page\s+\d+\s+of\s+\d+', '', sentence, flags=re.IGNORECASE)
     sentence = re.sub(r'\s+', ' ', sentence)
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
@@ -685,21 +689,14 @@ def parse_dynamic_sentence_books(content):
         return None
 
 def parse_dynamic_sentence_emails(content):
+    if not content:
+        return None
+
     sentence = re.sub(r'\\', '', content).strip()
     sentence = re.sub(r'\s+', ' ', sentence)
 
-    # Isola o bloco entre "Registered Email Addresses" e o próximo campo
-    block_match = re.search(
-        r'Registered Email Addresses\s*(.*?)(?=Ip Addresses Definition|Connection Info Definition|Message Log|$)',
-        sentence, re.DOTALL | re.IGNORECASE
-    )
-    if not block_match:
-        return None
-
-    block = block_match.group(1)
-
-    # Extrai todos os emails do bloco
-    emails = re.findall(r'[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}', block)
+    # Extrai todos os emails do bloco já isolado pelo fatiador
+    emails = re.findall(r'[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}', sentence)
 
     if emails:
         return emails
@@ -707,7 +704,9 @@ def parse_dynamic_sentence_emails(content):
 
 
 def parse_dynamic_sentence_ip_addresses(content):
-    # Remove as barras invertidas e espaços em branco desnecessários
+    if not content:
+        return None
+
     sentence = re.sub(r'\\', '', content).strip()
     # Remove linhas vazias
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
@@ -727,29 +726,11 @@ def parse_dynamic_sentence_ip_addresses(content):
         return None
 
 def parse_dynamic_sentence_connection(content):
-    # --- 1) Limpeza inicial e isolamento do bloco Connection Info ---
+    if not content:
+        return None
+
+    # --- 1) Limpeza inicial ---
     sentence = re.sub(r'\\', '', content).strip()
-    # Remove blocos de definição que contêm bullets com "Campo: Campo: texto..."
-    # e que contaminam os patterns de captura com ":"
-    _def_patterns = [
-        r"Device Information Definition.*?(?=Device Information\s+Device Information|Device Information\s+App Version|$)",
-        r"Connection Information Definition.*?(?=Connection Information\s+Connection|Connection Info\s+Connection|$)",
-        r"Connection Info Definition.*?(?=Connection Info\s+\d|Connection Info\s+Account|$)",
-    ]
-    for _p in _def_patterns:
-        sentence = re.sub(_p, "", sentence, flags=re.DOTALL | re.IGNORECASE)
-
-    # Isola apenas o bloco de dados da Connection Information para evitar
-    # contaminação com campos de Device Information (Push Name, Service start, etc.)
-    _conn_block = re.search(
-        r'Connection\s+Inf(?:ormation)?\s+Connection\s+(.*?)(?='
-        r'Contacts\s+(?:Definition|Backup)|Device\s+Information|'
-        r'Emails\s+Definition|Identifiers\s+Definition|$)',
-        sentence, re.DOTALL | re.IGNORECASE
-    )
-    if _conn_block:
-        sentence = _conn_block.group(1)
-
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
 
     # --- 2) Definir os campos e montar a lookahead ---
@@ -904,16 +885,10 @@ def parse_dynamic_sentence_connection(content):
     return list(merged.values()) if merged else None
 
 def parse_dynamic_sentence_device(content):
-    ignored_patterns = [
-        r"^.*?(?=Device\s*Info\s*Definition)",
-        r"Device Info Definition.*?(?=Device\s*Info\s*Device\s*Id\b)",
-    ]
+    if not content:
+        return None
 
     sentence = re.sub(r'\\', '', content).strip()
-
-    for pattern in ignored_patterns:
-        sentence = re.sub(pattern, "", sentence, flags=re.DOTALL | re.IGNORECASE)
-
     sentence = ' '.join(line for line in sentence.splitlines() if line.strip())
     sentence = re.sub(r'\s+', ' ', sentence).strip()
 
@@ -1025,16 +1000,11 @@ def parse_dynamic_sentence_device(content):
         return None
 
 def parse_dynamic_sentence_groupNew(content):
-    # --- Vetor de ignorados ---
-    ignored_patterns = [
-        r"WhatsApp Business Record Page\s*\d+",
-        r"Groups Info Definition.*?(?=Groups\s*(?:Owned Groups|Participating Groups)|Address Book Info|$)"
-    ]
+    if not content:
+        return None
 
-    # Remove barras invertidas, espaços extras e padrões ignorados
+    # Remove barras invertidas (Page markers já removidos pelo fatiador)
     sentence = re.sub(r'\\', '', content).strip()
-    for pattern in ignored_patterns:
-        sentence = re.sub(pattern, "", sentence)
 
     _SECTION_STOPS = (
         r"Address Book Info|Small Medium Business|Device Info Definition|"
@@ -1213,31 +1183,10 @@ def parse_dynamic_sentence_group_participants(content):
     return results if any(results.values()) else None
 
 def parse_dynamic_sentence_web(content):
-    # --- Guarda: só processa se existir bloco de dados Web Info real ---
-    # Dados reais começam com "Web Info" seguido de um campo conhecido (não definição)
-    _web_data_guard = re.compile(
-        r'Web\s+Info\s+(?:Availability|Online\s+Since|Platform|Version|No\s+responsive)',
-        re.IGNORECASE
-    )
-    if not _web_data_guard.search(content):
+    if not content:
         return None
 
-    # --- Vetor de ignorados ---
-    ignored_patterns = [
-        r"WhatsApp Business Record Page\s*\d+",
-        # Remove bloco de definição completo do Device Information (contém sub-defs de Web Info)
-        r"Device Information Definition.*?(?=Device Information\s+Device Information|Device Info\s+Device Id|$)",
-        r"Device Info Definition.*?(?=Device\s+Info\s+Device\s+Id|$)",
-        r"Connection Info(?:rmation)? Definition.*?(?=Connection\s+Info(?:rmation)?\s+Connection|Connection\s+Info\s+\d|$)",
-    ]
-
-    # Remove barras invertidas, espaços extras e padrões ignorados
     sentence = re.sub(r'\\', '', content).strip()
-
-    for pattern in ignored_patterns:
-        sentence = re.sub(pattern, "", sentence, flags=re.DOTALL | re.IGNORECASE)
-
-    # Remove linhas vazias
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
 
     # --- Lista de campos para lookahead ---
@@ -1301,33 +1250,21 @@ def parse_dynamic_sentence_web(content):
         return None
 
 def parse_dynamic_sentence_small(content):
-    ignored_patterns = [
-        r"Small Medium Business Definition.*?(?=Small Medium Business Name\b|Device Info Definition|$)",
-        r"Connection Information Definition.*?(?=Connection Information\s+Connection|Device Info Definition|Contacts Definition|$)",
-    ]
+    if not content:
+        return None
 
     sentence = re.sub(r'\\', '', content).strip()
-    for pattern in ignored_patterns:
-        sentence = re.sub(pattern, "", sentence, flags=re.DOTALL)
-
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
 
     # campos que queremos capturar
     fields = ["Name", "Email", "Address", "Websites"]
 
-    # tokens adicionais de parada que aparecem no seu documento e que devem interromper a captura
-    extra_stop_tokens = [
-        "Device Info Definition","Connection Info","Web Info","Groups Info",
-        "Address Book Info","Print Options By Category","All Request Parameters",
-        "Ncmec Reports","Device Info",
-        "Last address","Last Address","Backup setting","Symmetric Contacts","Contacts Definition",
-    ]
-    stop_list = fields + extra_stop_tokens
+    stop_list = fields
+    # O bloco já está isolado na seção Small Medium Business pelo fatiador.
+    # "Small Medium Business Name" foi consumido pelo anchor; o bloco começa com "Name ...".
     lookahead = "|".join(re.escape(f) for f in stop_list) + r"|$"
-
-    # Regex mais tolerante: aceita ":" opcional e captura até o lookahead
     regex_fields = {
-        "Name": re.compile(r"Small Medium Business Name\s*:?\s*(.*?)(?=" + lookahead + r")", re.DOTALL | re.IGNORECASE),
+        "Name": re.compile(r"(?:Small\s+Medium\s+Business\s+)?Name\s*:?\s*(.*?)(?=" + lookahead + r")", re.DOTALL | re.IGNORECASE),
         "Email": re.compile(r"(?:Email)\s*:?\s*(.*?)(?=" + lookahead + r")", re.DOTALL | re.IGNORECASE),
         "Address": re.compile(r"(?:Address)\s*:?\s*(.*?)(?=" + lookahead + r")", re.DOTALL | re.IGNORECASE),
         "Websites": re.compile(r"(?:Websites)\s*:?\s*(.*?)(?=" + lookahead + r")", re.DOTALL | re.IGNORECASE),
@@ -1405,23 +1342,20 @@ def parse_dynamic_sentence_small(content):
     return None
 
 def parse_dynamic_sentence_identifiers(content):
+    if not content:
+        return None
+
     sentence = re.sub(r'\\', '', content).strip()
-    # isola o bloco Identifiers, descartando a seção de definição
-    sentence = re.sub(r'Identifiers\s+Definition.*?(?=Identifiers\b)', '', sentence, flags=re.DOTALL | re.IGNORECASE)
-    # remove tudo após o bloco Identifiers (ex: Contacts Definition)
-    sentence = re.sub(r'(?<=Identifiers).*?(Contacts\s+Definition|Address\s+Book|Device\s+Info|$)', '', sentence, flags=re.DOTALL | re.IGNORECASE)
     sentence = re.sub(r'\s+', ' ', sentence).strip()
 
-    # Se não há registros, retorna None
+    # Bloco já isolado pelo fatiador — começa com "No responsive records", "Vanity ..." ou "Profile URI ..."
     if re.search(r'No\s+responsive\s+records', sentence, re.IGNORECASE):
         return None
 
-    stop_tokens = ["Identifiers", "Vanity", "Profile URI", "Contacts Definition", "Address Book", "Device Info"]
+    stop_tokens = ["Vanity", "Profile URI"]
     lookahead = "|".join(re.escape(t) for t in stop_tokens) + r"|$"
 
     patterns = {
-        # Valor do campo Identifiers (ex: número ou username listado)
-        "Identifiers": re.compile(r"Identifiers\s*:?\s*(.*?)(?=" + lookahead + r")", re.IGNORECASE | re.DOTALL),
         "Vanity":      re.compile(r"Vanity\s*:?\s*(.*?)(?=" + lookahead + r")", re.IGNORECASE | re.DOTALL),
         "ProfileURI":  re.compile(r"Profile\s*URI\s*:?\s*(.*?)(?=" + lookahead + r")", re.IGNORECASE | re.DOTALL),
     }
@@ -1442,22 +1376,13 @@ def parse_dynamic_sentence_identifiers(content):
 
 def parse_prospective_login_ips(content):
     try:
-        # 1) Limpeza básica (igual padrão do seu parser)
-        sentence = re.sub(r'\\', '', content).strip()
-        sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
-
-        # 2) Isola apenas a seção relevante
-        match_section = re.search(
-            r"Prospective Login IPs\s*(.*?)($|Call Logs|Message Log|Ncmec Reports)",
-            sentence,
-            re.DOTALL
-        )
-
-        if not match_section:
-            print_color("DEBUG: Prospective Login IPs section not found", 31)
+        if not content:
             return None
 
-        section = match_section.group(1)
+        # Bloco já isolado pelo fatiador
+        sentence = re.sub(r'\\', '', content).strip()
+        sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
+        section = sentence
 
         # 3) Regex para capturar os blocos sequenciais
         pattern = re.compile(
@@ -1490,7 +1415,10 @@ def parse_prospective_login_ips(content):
 
 def parse_dynamic_sentence_messages(content):
     try:
-        # 1) Limpeza básica
+        if not content:
+            return None
+
+        # Bloco já isolado pelo fatiador
         sentence = re.sub(r'\\', '', content).strip()
         sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
 
@@ -1549,15 +1477,11 @@ def parse_dynamic_sentence_messages(content):
         raise
 
 def parse_dynamic_sentence_calls(content):
-    # 1) limpa tags HTML
-    clean = re.sub(r'<[^>]+>', '', content)
+    if not content:
+        return None
 
-    # 2) isola conteúdo após "Call Logs Definition" (se existir)
-    m = re.search(r'Call Logs Definition(.*)', clean, re.DOTALL)
-    sentence = m.group(1).strip() if m else clean.strip()
-
-    # 3) remove tudo antes do primeiro "Call Call Id" e barras invertidas
-    sentence = re.sub(r'^.*?(?=Call\s*Call Id)', '', sentence, flags=re.DOTALL)
+    # Bloco já isolado pelo fatiador — começa com "Call Id ..."
+    sentence = re.sub(r'<[^>]+>', '', content)
     sentence = sentence.replace('\\', '').strip()
 
     # 4) regex para CallId e CallCreator

@@ -187,7 +187,7 @@ def process(source):
         if parsed_json_parameters is not None:
             AccountIdentifier = somentenumero(parsed_json_parameters['AccountIdentifier'])
             parsed_json_parameters['AccountIdentifier'] = AccountIdentifier
-            print("bsHTML -------> ", bsHtml)
+            # print("bsHTML -------> ", bsHtml)
             fileProcess.update(parsed_json_parameters)
             fileProcess['FileName'] = normalizar_nome_lidos(fileName)
             fileProcess['Unidade'] = Unidade
@@ -430,8 +430,8 @@ def parse_dynamic_sentence_parameters(content):
         "Service", "Internal Ticket Number", "Target",
         "Logical ID","Account Identifier",
         "Account Type", "Generated", "Date Range",
-        "Ncmec Reports Definition", "NCMEC CyberTips",
-        "Emails Definition", "Registered Email Addresses",
+        "NCMEC CyberTips",
+        "Registered Email Addresses",
         "Connection Info Definition", "Message Log", "Ip Addresses Definition",
         "Ip Addresses", "Profile Picture Definition", "Profile Picture"
     ]
@@ -466,21 +466,16 @@ def parse_dynamic_sentence_parameters(content):
             r"Date Range\s*:?\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+UTC\s+to\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+UTC)",
             re.DOTALL
         ),
-        "NcmecReportsDefinition": re.compile(
-            r"Ncmec Reports Definition\s*:?\s*(.*?)(?=" + lookahead + r")",
-            re.DOTALL
-        ),
         "NCMECCyberTips": re.compile(
-            r"NCMEC CyberTip(?:s| Numbers)\s*:?\s*(.*?)(?=" + lookahead + r")",
-            re.DOTALL
-        ),
-        "EmailsDefinition": re.compile(
-            r"Emails Definition\s*:?\s*(.*?)(?=" + lookahead + r")",
-            re.DOTALL
+            r"NCMEC CyberTip(?:s| Numbers)\s*:?\s*(.*?)(?="
+            r"Groups\s+Info|Small\s+Medium\s+Business|Connection\s+Inf|"
+            r"Device\s+Inf|Emails\s+Definition|Ip\s+Addresses|\s*$)",
+            re.DOTALL | re.IGNORECASE
         ),
         "RegisteredEmailAddresses": re.compile(
-            r"Registered Email Addresses\s*:?\s*(.*?)(?=Ip Addresses Definition|" + lookahead + r")",
-            re.DOTALL
+            r"Registered Email Addresses\s*:?\s*(.*?)(?="
+            r"Identifiers\s+Definition|Identifiers\b|Ip\s+Addresses\s+Definition|\s*$)",
+            re.DOTALL | re.IGNORECASE
         )
     }
 
@@ -495,9 +490,11 @@ def parse_dynamic_sentence_parameters(content):
         # Remove tags HTML (se ainda houver alguma, embora html_to_markdown deva ter cuidado com isso)
         value = re.sub(r'<[^>]+>', '', value)
 
-        if field_name == "RegisteredEmailAddresses":
-            # Esta lógica pode precisar de ajuste se o lookahead já estiver funcionando bem
-            value = re.split(r'(?=Ip Addresses Definition)', value)[0]
+        # Trunca qualquer conteúdo após "No responsive records" (salvaguarda para campos sem dados)
+        no_resp_match = re.search(r'No responsive records', value, re.IGNORECASE)
+        if no_resp_match:
+            value = value[:no_resp_match.end()]
+
         # Remove parênteses e colchetes extras no final
         value = re.sub(r'[\]\)]+\s*$', '', value)
         value = re.sub(r'^\s*[\[\(]+', '', value)
@@ -516,7 +513,7 @@ def parse_dynamic_sentence_parameters(content):
 
         # Verifica se é vazio ou "No responsive records"
         if not value or value.lower() in ['', 'no responsive records']:
-            return "No responsive records"
+            return None
 
         if field_name == "AccountIdentifier":
             # tira vírgulas extras no fim
@@ -732,6 +729,27 @@ def parse_dynamic_sentence_ip_addresses(content):
 def parse_dynamic_sentence_connection(content):
     # --- 1) Limpeza inicial e isolamento do bloco Connection Info ---
     sentence = re.sub(r'\\', '', content).strip()
+    # Remove blocos de definição que contêm bullets com "Campo: Campo: texto..."
+    # e que contaminam os patterns de captura com ":"
+    _def_patterns = [
+        r"Device Information Definition.*?(?=Device Information\s+Device Information|Device Information\s+App Version|$)",
+        r"Connection Information Definition.*?(?=Connection Information\s+Connection|Connection Info\s+Connection|$)",
+        r"Connection Info Definition.*?(?=Connection Info\s+\d|Connection Info\s+Account|$)",
+    ]
+    for _p in _def_patterns:
+        sentence = re.sub(_p, "", sentence, flags=re.DOTALL | re.IGNORECASE)
+
+    # Isola apenas o bloco de dados da Connection Information para evitar
+    # contaminação com campos de Device Information (Push Name, Service start, etc.)
+    _conn_block = re.search(
+        r'Connection\s+Inf(?:ormation)?\s+Connection\s+(.*?)(?='
+        r'Contacts\s+(?:Definition|Backup)|Device\s+Information|'
+        r'Emails\s+Definition|Identifiers\s+Definition|$)',
+        sentence, re.DOTALL | re.IGNORECASE
+    )
+    if _conn_block:
+        sentence = _conn_block.group(1)
+
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
 
     # --- 2) Definir os campos e montar a lookahead ---
@@ -749,11 +767,13 @@ def parse_dynamic_sentence_connection(content):
         "Last Connected IP",
         "Last IP",
         "Connected from",
+        "Connection Time",
         "Push Name",
         "Web Info",
     ]
     # lookahead: para cada padrão, parar antes de qualquer um desses campos ou do fim da string
-    lookahead = r"(?=\s*(?:%s)|$)" % "|".join(re.escape(c) for c in fields)
+    # |\s*$ cobre trailing whitespace no fim do bloco (|$ sozinho não casa se há espaço residual)
+    lookahead = r"(?=\s*(?:%s)|\s*$)" % "|".join(re.escape(c) for c in fields)
 
     # --- 3) Regex não-gulosa com lookahead para cada campo ---
     patterns = {
@@ -773,6 +793,7 @@ def parse_dynamic_sentence_connection(content):
         "LastConnectedIP":     re.compile(r"Last\s*Connected\s*IP\s*(\[?[\da-fA-F:\.]+\]?(?::\d+)?)" + lookahead, re.IGNORECASE),
         "LastIP":              re.compile(r"Last\s*IP\s*(\[?[\da-fA-F:\.]+\]?(?::\d+)?)" + lookahead, re.IGNORECASE),
         "ConnectedFrom":       re.compile(r"Connected\s*from\s*(\[?[\da-fA-F:\.]+\]?(?::\d+)?)" + lookahead, re.IGNORECASE),
+        "ConnectionTime":      re.compile(r"Connection\s*Time\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+UTC)", re.IGNORECASE),
         "PushName":            re.compile(r"Push\s*Name\s*(.*?)"            + lookahead, re.IGNORECASE),
     }
 
@@ -803,8 +824,8 @@ def parse_dynamic_sentence_connection(content):
     )
     _VALID_STATES = {'online', 'offline', 'inactive'}
     results = []
-    pending_state = None  # ConnectionState sem DeviceId — aplicar ao próximo bloco válido
-
+    pending_state = None         # ConnectionState sem DeviceId — aplicar ao próximo bloco válido
+    pending_connected_from = (None, None)  # (ip, port) de ConnectedFrom sem DeviceId
 
     for blk in blocks:
         if not blk.strip():
@@ -812,7 +833,11 @@ def parse_dynamic_sentence_connection(content):
         entry = {}
         for k, rx in patterns.items():
             m = rx.search(blk)
-            entry[k] = m.group(1).strip() if m else None
+            if m:
+                val = m.group(1).strip()
+                entry[k] = val if val and val != ':' else None
+            else:
+                entry[k] = None
 
         # Descartar ConnectionState que não seja um valor válido (captura lixo da definição)
         cs = entry.get('ConnectionState')
@@ -841,10 +866,19 @@ def parse_dynamic_sentence_connection(content):
             if pending_state and entry.get('ConnectionState') is None:
                 entry['ConnectionState'] = pending_state
             pending_state = None
+            # Aplicar ConnectedFrom pendente (veio antes do Device Id no texto)
+            if entry.get('ConnectedFromAddress') is None and pending_connected_from[0]:
+                entry['ConnectedFromAddress'] = pending_connected_from[0]
+                entry['ConnectedFromPort'] = pending_connected_from[1]
+            pending_connected_from = (None, None)
             results.append(entry)
-        elif entry.get('ConnectionState'):
-            # Bloco só com ConnectionState — guardar para o próximo bloco com DeviceId
-            pending_state = entry['ConnectionState']
+        else:
+            if entry.get('ConnectionState'):
+                # Bloco só com ConnectionState — guardar para o próximo bloco com DeviceId
+                pending_state = entry['ConnectionState']
+            if entry.get('ConnectedFromAddress'):
+                # Bloco só com ConnectedFrom — guardar para o próximo bloco com DeviceId
+                pending_connected_from = (entry['ConnectedFromAddress'], entry['ConnectedFromPort'])
 
     # IPs com valor inválido (ex: ":" capturado de texto de definição) tratados como ausentes
     _IP_FIELDS = {'LastIPAddress', 'LastIPPort', 'ConnectedFromAddress', 'ConnectedFromPort'}
@@ -886,8 +920,9 @@ def parse_dynamic_sentence_device(content):
     # --- Lista de campos para lookahead ---
     fields = [
         "Device Id", "App Version", "OS Version", "OS Build Number",
+        "Device OS Build Number",
         "Device Manufacturer", "Device Model", "Device Type",
-        "Service start",
+        "Service start", "Push Name",
         "Connection Information Definition", "Connection Info", "Web Info Definition",
         "Small Medium Business", "Groups Info",
         "Identifiers Definition", "Identifiers:", "Contacts Definition",
@@ -910,7 +945,19 @@ def parse_dynamic_sentence_device(content):
             re.DOTALL
         ),
         "OSBuildNumber": re.compile(
-            r"OS Build Number\s*:?\s*(.*?)(?=" + lookahead + r")", # Adicionado \s*:?\s*
+            r"(?:Device\s+)?OS Build Number\s*:?\s*(.*?)(?=" + lookahead + r")",
+            re.DOTALL
+        ),
+        "DeviceType": re.compile(
+            r"Device Type\s*:?\s*(.*?)(?=" + lookahead + r")",
+            re.DOTALL
+        ),
+        "ServiceStart": re.compile(
+            r"Service\s*start\s*:?\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+UTC)",
+            re.IGNORECASE
+        ),
+        "PushName": re.compile(
+            r"Push Name\s*:?\s*(.*?)(?=" + lookahead + r")",
             re.DOTALL
         ),
         "DeviceManufacturer": re.compile(
@@ -1166,18 +1213,29 @@ def parse_dynamic_sentence_group_participants(content):
     return results if any(results.values()) else None
 
 def parse_dynamic_sentence_web(content):
+    # --- Guarda: só processa se existir bloco de dados Web Info real ---
+    # Dados reais começam com "Web Info" seguido de um campo conhecido (não definição)
+    _web_data_guard = re.compile(
+        r'Web\s+Info\s+(?:Availability|Online\s+Since|Platform|Version|No\s+responsive)',
+        re.IGNORECASE
+    )
+    if not _web_data_guard.search(content):
+        return None
+
     # --- Vetor de ignorados ---
     ignored_patterns = [
         r"WhatsApp Business Record Page\s*\d+",
-        r"Device Info Definition.*?(?=Device Info\s*\d|$)",
-        r"Connection Info Definition.*?(?=Connection\s*\d|$)"
+        # Remove bloco de definição completo do Device Information (contém sub-defs de Web Info)
+        r"Device Information Definition.*?(?=Device Information\s+Device Information|Device Info\s+Device Id|$)",
+        r"Device Info Definition.*?(?=Device\s+Info\s+Device\s+Id|$)",
+        r"Connection Info(?:rmation)? Definition.*?(?=Connection\s+Info(?:rmation)?\s+Connection|Connection\s+Info\s+\d|$)",
     ]
 
     # Remove barras invertidas, espaços extras e padrões ignorados
     sentence = re.sub(r'\\', '', content).strip()
 
     for pattern in ignored_patterns:
-        sentence = re.sub(pattern, "", sentence, flags=re.DOTALL)
+        sentence = re.sub(pattern, "", sentence, flags=re.DOTALL | re.IGNORECASE)
 
     # Remove linhas vazias
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())
@@ -1237,7 +1295,7 @@ def parse_dynamic_sentence_web(content):
         else:
             results[key] = None
 
-    if len(results) > 0:
+    if any(v is not None for v in results.values()):
         return results
     else:
         return None

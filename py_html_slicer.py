@@ -90,6 +90,13 @@ SECTION_ANCHORS: list[tuple[str, str]] = [
         # não de "No responsive" ou "Vanity"/"Profile URI".
         r"Identifiers\s+(?=(?:No\s+responsive|Vanity|Profile\s+URI))",
     ),
+    # --- Seção GDADOS (Group Participants) ---
+    (
+        "groupParticipants",
+        # Dados reais: "Group Administrators N Total ..." ou "Group Participants N Total ..."
+        # NÃO bate em "group Administrators:" (minúsculo + dois-pontos) do bloco Definition.
+        r"(?=Group\s+(?:Administrators|Participants)\s+\d+\s+Total\s+)",
+    ),
     # --- Seções PRTT (Message Log, Call Logs, Prospective Login IPs) ---
     (
         "messageLog",

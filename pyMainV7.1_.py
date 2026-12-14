@@ -210,7 +210,8 @@ def process(source):
             if flagGDados:
                 print_color(f'QUEBRA DE {AccountIdentifier} {dataType}', 92)
 
-                parsed_json_group = parse_dynamic_sentence_group_participants(bsHtml)
+                _sections_gdados = slice_sections(bsHtml)
+                parsed_json_group = parse_dynamic_sentence_group_participants(_sections_gdados.get('groupParticipants'))
 
                 if parsed_json_group is not None:
                     fileDados['groupsInfo'] = parsed_json_group
@@ -1155,7 +1156,10 @@ def parse_dynamic_sentence_group(content):
     return results if owned_groups or participating_groups else None
 
 def parse_dynamic_sentence_group_participants(content):
-    # Remove as barras invertidas e espaços em branco desnecessários
+    if not content:
+        return None
+
+    # Bloco já isolado pelo fatiador — começa nos dados reais
     sentence = re.sub(r'\\', '', content).strip()
     # Remove linhas vazias
     sentence = '\n'.join(line for line in sentence.splitlines() if line.strip())

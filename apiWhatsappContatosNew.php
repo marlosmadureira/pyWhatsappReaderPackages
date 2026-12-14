@@ -689,9 +689,21 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                                         $dadoLastPort = null;
                                     }
 
+                                    if (isset($connectionInfo->ConnectedFromAddress)) {
+                                        $dadoConnectedFromAddress = pg_escape_string(trim($connectionInfo->ConnectedFromAddress));
+                                    } else {
+                                        $dadoConnectedFromAddress = null;
+                                    }
+
+                                    if (isset($connectionInfo->ConnectedFromPort)) {
+                                        $dadoConnectedFromPort = pg_escape_string(trim($connectionInfo->ConnectedFromPort));
+                                    } else {
+                                        $dadoConnectedFromPort = null;
+                                    }
+
                                     if (!empty($dadoServiceStart) || $dadoDeviceId !== null) {
                                         //GRAVANDO CONEXÃO CONEXÃO INFO
-                                        $sqlInsert = "INSERT INTO leitores.tb_whatszap_conexaoinfo (servicestart, devicetype, appversion, deviceosbuildnumber, connectionstate, onlinesince, pushname, lastseen, deviceid, lastip, lastport, telefone, ar_id, linh_id) VALUES ( '" . $dadoServiceStart . "', '" . $dadoDeviceType . "', '" . $dadoAppVersion . "', '" . $dadoDeviceOSBuildNumber . "', '" . $dadoConnectionState . "', '" . $dadoOnlineSince . "', '" . $dadoPushName . "', '" . $dadoLastSeen . "', '" . $dadoDeviceId . "', " . ($dadoLastIP !== null ? "'$dadoLastIP'" : 'NULL') . ", " . ($dadoLastPort !== null ? "'$dadoLastPort'" : 'NULL') . ", '" . $AccountIdentifier . "', " . $ar_id . ", " . $linh_id . ");";
+                                        $sqlInsert = "INSERT INTO leitores.tb_whatszap_conexaoinfo (servicestart, devicetype, appversion, deviceosbuildnumber, connectionstate, onlinesince, pushname, lastseen, deviceid, lastip, lastport, connectedfromaddress, connectedfromport, telefone, ar_id, linh_id) VALUES ( '" . $dadoServiceStart . "', '" . $dadoDeviceType . "', '" . $dadoAppVersion . "', '" . $dadoDeviceOSBuildNumber . "', '" . $dadoConnectionState . "', '" . $dadoOnlineSince . "', '" . $dadoPushName . "', '" . $dadoLastSeen . "', '" . $dadoDeviceId . "', " . ($dadoLastIP !== null ? "'$dadoLastIP'" : 'NULL') . ", " . ($dadoLastPort !== null ? "'$dadoLastPort'" : 'NULL') . ", " . ($dadoConnectedFromAddress !== null ? "'$dadoConnectedFromAddress'" : 'NULL') . ", " . ($dadoConnectedFromPort !== null ? "'$dadoConnectedFromPort'" : 'NULL') . ", '" . $AccountIdentifier . "', " . $ar_id . ", " . $linh_id . ");";
 
                                         if ($executaSql) {
                                             $existente = selectpadraoumalinha($db, $sqlexistente);
@@ -1759,13 +1771,20 @@ function InsertBanco($db, $type, $jsonData, $requestId){
                                     $entradas = array_diff($currentSet, $existSet);
                                     foreach ($entradas as $tel) {
                                         if ($executaSql) {
-                                            executarUpdate($db->con,
+                                            $resultPart = executarUpdate($db->con,
                                                 "INSERT INTO leitores.tb_whatszap_grupoinfo_participante
                                                      (grupoinfo_id, part_telefone, ar_id_entrada, part_dt_entrada, dtcadastro)
-                                                 VALUES (:gid, :tel, :arid, :dt, NOW())
-                                                 ON CONFLICT (grupoinfo_id, part_telefone, part_dt_entrada) DO NOTHING",
+                                                 VALUES (:gid, :tel, :arid, :dt, NOW())",
                                                 [':gid' => $gid, ':tel' => $tel, ':arid' => $ar_id, ':dt' => $lastTs]
                                             );
+                                            if (is_array($resultPart) && isset($resultPart['error'])) {
+                                                $jsonRetorno['Metrics']['insert_fail']++;
+                                                $addError('DB_INSERT_FAIL', 'Falha json_participantes', ['gid' => $gid, 'tel' => $tel, 'erro' => $resultPart['error']]);
+                                            } elseif ($resultPart > 0) {
+                                                $jsonRetorno['Metrics']['insert_ok']++;
+                                                if ($printLogJson) { $jsonRetorno['GroupParticipantes'] = 'OK'; }
+                                            }
+                                            // $resultPart === 0: ON CONFLICT DO NOTHING (já existia, sem erro)
                                         }
                                     }
                                 }
